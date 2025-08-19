@@ -96,6 +96,29 @@
     <canvas id="fractalCanvas" width="1200" height="700"></canvas>
     
     <div class="controls">
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin-bottom: 20px;">
+            <div>
+                <label style="display: block; margin-bottom: 5px;">1ターンあたり生成数 (X):</label>
+                <input type="number" id="childrenPerTurn" value="2" min="1" max="6" style="width: 60px; padding: 5px; border-radius: 5px; border: none;">
+            </div>
+            <div>
+                <label style="display: block; margin-bottom: 5px;">総ターン数 (Y):</label>
+                <input type="number" id="totalTurns" value="2" min="1" max="8" style="width: 60px; padding: 5px; border-radius: 5px; border: none;">
+            </div>
+            <div>
+                <label style="display: block; margin-bottom: 5px;">サイズ縮小率:</label>
+                <input type="number" id="sizeRatio" value="0.7" min="0.3" max="1.0" step="0.1" style="width: 60px; padding: 5px; border-radius: 5px; border: none;">
+            </div>
+            <div>
+                <label style="display: block; margin-bottom: 5px;">垂直間隔:</label>
+                <input type="number" id="verticalSpacing" value="1.8" min="1.0" max="3.0" step="0.1" style="width: 60px; padding: 5px; border-radius: 5px; border: none;">
+            </div>
+            <div>
+                <label style="display: block; margin-bottom: 5px;">アニメーション速度:</label>
+                <input type="number" id="animationSpeed" value="300" min="100" max="1000" step="50" style="width: 80px; padding: 5px; border-radius: 5px; border: none;">
+            </div>
+        </div>
+        <button onclick="applySettings()">設定を適用</button>
         <button onclick="nextTurn()">次のターンを実行</button>
         <button onclick="reset()">リセット</button>
         <button onclick="autoGenerate()">自動生成</button>
@@ -118,16 +141,24 @@
     
     <div class="info">
         <strong>📐 生成ルール:</strong><br>
-        1. 各四角は2ターンで完了（1ターン目: 2個、2ターン目: さらに2個）<br>
+        1. 各四角は設定されたターン数で完了（1ターン目: X個、2ターン目: X個...）<br>
         2. 新しい四角は親の真下に線で接続されて生成<br>
         3. すべての新規四角も同じルールに従って子を生成<br>
-        4. 階層が深くなるほど四角は小さくなり、色も変化
+        4. 階層が深くなるほど四角は設定比率で小さくなり、色も変化<br>
+        5. 上記のX、Y、サイズ比率、間隔、速度はすべて変更可能
     </div>
 </div>
 
 <script>
     const canvas = document.getElementById('fractalCanvas');
     const ctx = canvas.getContext('2d');
+    
+    // 設定可能な変数
+    let CHILDREN_PER_TURN = 2;  // X: 1ターンあたりの生成数
+    let TOTAL_TURNS = 2;        // Y: 総ターン数
+    let SIZE_RATIO = 0.7;       // 子のサイズ比率
+    let VERTICAL_SPACING = 1.8; // 垂直間隔の倍率
+    let ANIMATION_SPEED = 300;  // アニメーション間隔(ms)
     
     let squares = [];
     let turn = 1;
@@ -241,28 +272,32 @@
         }
         
         canGenerateChildren() {
-            return !this.isCompleted && this.isVisible && this.childrenGenerated < 4;
+            return !this.isCompleted && this.isVisible && this.childrenGenerated < (CHILDREN_PER_TURN * TOTAL_TURNS);
         }
         
         generateChildren() {
             if (!this.canGenerateChildren()) return [];
             
             const newChildren = [];
-            const childSize = Math.max(8, this.size * 0.7);
-            const verticalSpacing = Math.max(60, this.size * 1.8);
-            const horizontalSpacing = Math.max(40, childSize * 1.5);
+            const childSize = Math.max(8, this.size * SIZE_RATIO);
+            const verticalSpacing = Math.max(60, this.size * VERTICAL_SPACING);
+            const horizontalSpacing = Math.max(40, childSize * 1.2);
             
-            // 1ターン目または2ターン目で2個ずつ生成
-            const isFirstBatch = this.childrenGenerated === 0;
             const baseY = this.y + verticalSpacing;
             
-            for (let i = 0; i < 2; i++) {
-                const offsetIndex = isFirstBatch ? i : i + 2;
-                const xOffset = (offsetIndex - 1.5) * horizontalSpacing;
-                const delay = animationEnabled ? i * 300 + (isFirstBatch ? 0 : 600) : 0;
+            // CHILDREN_PER_TURN個ずつ生成
+            for (let i = 0; i < CHILDREN_PER_TURN; i++) {
+                const totalChildren = this.childrenGenerated + i;
+                
+                // 水平位置を計算（中央から左右に配置）
+                const totalWidth = (CHILDREN_PER_TURN * TOTAL_TURNS - 1) * horizontalSpacing;
+                const startX = this.x - totalWidth / 2;
+                const xPos = startX + totalChildren * horizontalSpacing;
+                
+                const delay = animationEnabled ? i * ANIMATION_SPEED : 0;
                 
                 const child = new Square(
-                    this.x + xOffset,
+                    xPos,
                     baseY,
                     childSize,
                     this.hierarchy + 1,
@@ -274,8 +309,8 @@
                 this.children.push(child);
             }
             
-            this.childrenGenerated += 2;
-            if (this.childrenGenerated >= 4) {
+            this.childrenGenerated += CHILDREN_PER_TURN;
+            if (this.childrenGenerated >= (CHILDREN_PER_TURN * TOTAL_TURNS)) {
                 this.isCompleted = true;
             }
             
@@ -366,16 +401,25 @@
         }, 2000);
     }
     
-    function toggleAnimation() {
-        animationEnabled = !animationEnabled;
-        if (!animationEnabled) {
-            // アニメーションを無効にした場合、すべての四角を即座に表示
-            squares.forEach(square => {
-                square.isVisible = true;
-                square.opacity = 1;
-                square.scale = 1;
-            });
-        }
+    function applySettings() {
+        // 入力値を取得
+        CHILDREN_PER_TURN = parseInt(document.getElementById('childrenPerTurn').value) || 2;
+        TOTAL_TURNS = parseInt(document.getElementById('totalTurns').value) || 2;
+        SIZE_RATIO = parseFloat(document.getElementById('sizeRatio').value) || 0.7;
+        VERTICAL_SPACING = parseFloat(document.getElementById('verticalSpacing').value) || 1.8;
+        ANIMATION_SPEED = parseInt(document.getElementById('animationSpeed').value) || 300;
+        
+        // 設定を制限内に調整
+        CHILDREN_PER_TURN = Math.max(1, Math.min(6, CHILDREN_PER_TURN));
+        TOTAL_TURNS = Math.max(1, Math.min(8, TOTAL_TURNS));
+        SIZE_RATIO = Math.max(0.3, Math.min(1.0, SIZE_RATIO));
+        VERTICAL_SPACING = Math.max(1.0, Math.min(3.0, VERTICAL_SPACING));
+        ANIMATION_SPEED = Math.max(100, Math.min(1000, ANIMATION_SPEED));
+        
+        // リセットして新しい設定を適用
+        reset();
+        
+        console.log(`設定を適用: X=${CHILDREN_PER_TURN}, Y=${TOTAL_TURNS}, サイズ比=${SIZE_RATIO}, 間隔=${VERTICAL_SPACING}, 速度=${ANIMATION_SPEED}ms`);
     }
     
     function calculateHierarchyStats() {
@@ -419,10 +463,11 @@
         
         // 数学的パターン
         html += '<div style="margin-top: 15px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.3); font-size: 12px; color: #ddd;">';
-        html += '<strong>📊 成長パターン:</strong><br>';
-        html += '• 各四角 → 4個の子四角（2ターンで完了）<br>';
-        html += '• 理論的成長: 1 → 5 → 21 → 85 → 341...<br>';
-        html += '• 各階層で4倍に増加する指数関数的成長';
+        html += '<strong>📊 現在の設定:</strong><br>';
+        html += `• 1ターンで${CHILDREN_PER_TURN}個ずつ、${TOTAL_TURNS}ターンで完了<br>`;
+        html += `• 各四角 → ${CHILDREN_PER_TURN * TOTAL_TURNS}個の子四角<br>`;
+        html += `• サイズ縮小率: ${SIZE_RATIO}, 間隔: ${VERTICAL_SPACING}倍<br>`;
+        html += `• 理論的成長: 指数関数的増加 (${CHILDREN_PER_TURN * TOTAL_TURNS}倍/世代)`;
         html += '</div>';
         
         document.getElementById('hierarchyStats').innerHTML = html;
@@ -443,8 +488,18 @@
         updateHierarchyStats();
     }
     
+    // 初期化（設定値をUIに反映）
+    function initializeUI() {
+        document.getElementById('childrenPerTurn').value = CHILDREN_PER_TURN;
+        document.getElementById('totalTurns').value = TOTAL_TURNS;
+        document.getElementById('sizeRatio').value = SIZE_RATIO;
+        document.getElementById('verticalSpacing').value = VERTICAL_SPACING;
+        document.getElementById('animationSpeed').value = ANIMATION_SPEED;
+    }
+    
     // 初期化
     init();
+    initializeUI();
 </script>
 
 

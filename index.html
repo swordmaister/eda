@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>階層フラクタル四角形</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background: linear-gradient(135deg, #0f0f23, #1a1a2e);
+            font-family: 'Arial', sans-serif;
+            color: white;
+        }
+
+
+    .container {
+        text-align: center;
+        max-width: 1400px;
+        margin: 0 auto;
+    }
+    
+    h1 {
+        margin-bottom: 30px;
+        text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+        background: linear-gradient(45deg, #ff6b6b, #4ecdc4);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        background-clip: text;
+    }
+    
+    canvas {
+        border: 2px solid rgba(255,255,255,0.3);
+        border-radius: 10px;
+        background: rgba(0,0,0,0.2);
+        box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        margin: 20px 0;
+    }
+    
+    .controls {
+        background: rgba(255,255,255,0.1);
+        padding: 20px;
+        border-radius: 15px;
+        backdrop-filter: blur(10px);
+        margin: 20px 0;
+    }
+    
+    button {
+        background: linear-gradient(45deg, #667eea, #764ba2);
+        border: none;
+        color: white;
+        padding: 12px 24px;
+        margin: 5px;
+        border-radius: 25px;
+        cursor: pointer;
+        font-size: 16px;
+        font-weight: bold;
+        transition: all 0.3s ease;
+        box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+    }
+    
+    button:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 6px 20px rgba(0,0,0,0.4);
+    }
+    
+    .info {
+        background: rgba(255,255,255,0.1);
+        padding: 15px;
+        border-radius: 10px;
+        margin: 10px 0;
+    }
+    
+    .generation {
+        font-size: 18px;
+        font-weight: bold;
+        color: #4ecdc4;
+    }
+    
+    .stats-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 10px;
+        margin-top: 10px;
+    }
+</style>
+
+
+</head>
+<body>
+    <div class="container">
+        <h1>🌳 階層フラクタル四角形 🌳</h1>
+
+
+    <canvas id="fractalCanvas" width="1200" height="700"></canvas>
+    
+    <div class="controls">
+        <button onclick="nextTurn()">次のターンを実行</button>
+        <button onclick="reset()">リセット</button>
+        <button onclick="autoGenerate()">自動生成</button>
+        <button onclick="toggleAnimation()">アニメーション切り替え</button>
+    </div>
+    
+    <div class="info">
+        <div class="generation">現在のターン: <span id="turnCount">1</span></div>
+        <div class="stats-grid">
+            <div>総四角数: <span id="totalSquares">1</span></div>
+            <div>アクティブな親: <span id="activeParents">1</span></div>
+            <div>完了した四角: <span id="completedSquares">0</span></div>
+        </div>
+    </div>
+    
+    <div class="info">
+        <strong>🧮 階層別統計:</strong>
+        <div id="hierarchyStats"></div>
+    </div>
+    
+    <div class="info">
+        <strong>📐 生成ルール:</strong><br>
+        1. 各四角は2ターンで完了（1ターン目: 2個、2ターン目: さらに2個）<br>
+        2. 新しい四角は親の真下に線で接続されて生成<br>
+        3. すべての新規四角も同じルールに従って子を生成<br>
+        4. 階層が深くなるほど四角は小さくなり、色も変化
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('fractalCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    let squares = [];
+    let turn = 1;
+    let colors = [
+        '#ff6b6b', '#4ecdc4', '#45b7d1', '#96ceb4', 
+        '#ffeaa7', '#dda0dd', '#98d8c8', '#ff9ff3',
+        '#54a0ff', '#5f27cd', '#00d2d3', '#ff9f43'
+    ];
+    let autoInterval = null;
+    let animationId = null;
+    let animationEnabled = true;
+    
+    class Square {
+        constructor(x, y, size, hierarchy, parentId = null, delay = 0) {
+            this.id = Math.random().toString(36).substr(2, 9);
+            this.x = x;
+            this.y = y;
+            this.size = size;
+            this.hierarchy = hierarchy;
+            this.parentId = parentId;
+            this.children = [];
+            this.childrenGenerated = 0; // 0, 2, 4 (完了)
+            this.isCompleted = false;
+            
+            // アニメーション用
+            this.creationTime = Date.now() + delay;
+            this.isVisible = delay === 0;
+            this.opacity = delay === 0 ? 1 : 0;
+            this.scale = delay === 0 ? 1 : 0;
+            this.pulsePhase = Math.random() * Math.PI * 2;
+        }
+        
+        update() {
+            if (!animationEnabled) {
+                this.isVisible = true;
+                this.opacity = 1;
+                this.scale = 1;
+                return;
+            }
+            
+            const currentTime = Date.now();
+            
+            if (!this.isVisible && currentTime >= this.creationTime) {
+                this.isVisible = true;
+            }
+            
+            if (this.isVisible) {
+                if (this.opacity < 1) {
+                    this.opacity = Math.min(1, this.opacity + 0.03);
+                }
+                if (this.scale < 1) {
+                    this.scale = Math.min(1, this.scale + 0.03);
+                }
+            }
+            
+            // パルスエフェクト（アクティブな親のみ）
+            if (!this.isCompleted && this.isVisible) {
+                this.pulsePhase += 0.05;
+            }
+        }
+        
+        draw() {
+            if (!this.isVisible || this.opacity <= 0) return;
+            
+            ctx.save();
+            ctx.translate(this.x, this.y);
+            
+            // パルスエフェクト
+            let pulseScale = 1;
+            if (!this.isCompleted && animationEnabled) {
+                pulseScale = 1 + Math.sin(this.pulsePhase) * 0.05;
+            }
+            
+            ctx.scale(this.scale * pulseScale, this.scale * pulseScale);
+            
+            // 階層に応じた色
+            const colorIndex = (this.hierarchy - 1) % colors.length;
+            ctx.fillStyle = colors[colorIndex];
+            ctx.strokeStyle = this.isCompleted ? '#ffffff' : '#ffd700';
+            ctx.lineWidth = this.isCompleted ? 1 : 2;
+            
+            ctx.globalAlpha = this.opacity;
+            
+            // 四角を描画
+            ctx.fillRect(-this.size/2, -this.size/2, this.size, this.size);
+            ctx.strokeRect(-this.size/2, -this.size/2, this.size, this.size);
+            
+            // 階層番号を表示
+            if (this.size > 15) {
+                ctx.fillStyle = 'white';
+                ctx.font = `${Math.min(12, this.size/3)}px Arial`;
+                ctx.textAlign = 'center';
+                ctx.fillText(this.hierarchy.toString(), 0, 4);
+            }
+            
+            ctx.restore();
+        }
+        
+        drawConnection() {
+            if (!this.parentId || !this.isVisible) return;
+            
+            const parent = squares.find(s => s.id === this.parentId);
+            if (!parent || !parent.isVisible) return;
+            
+            ctx.strokeStyle = `rgba(255, 255, 255, ${Math.min(this.opacity, parent.opacity) * 0.6})`;
+            ctx.lineWidth = Math.max(1, this.hierarchy > 3 ? 1 : 2);
+            ctx.beginPath();
+            ctx.moveTo(parent.x, parent.y + parent.size/2);
+            ctx.lineTo(this.x, this.y - this.size/2);
+            ctx.stroke();
+        }
+        
+        canGenerateChildren() {
+            return !this.isCompleted && this.isVisible && this.childrenGenerated < 4;
+        }
+        
+        generateChildren() {
+            if (!this.canGenerateChildren()) return [];
+            
+            const newChildren = [];
+            const childSize = Math.max(8, this.size * 0.7);
+            const verticalSpacing = Math.max(60, this.size * 1.8);
+            const horizontalSpacing = Math.max(40, childSize * 1.5);
+            
+            // 1ターン目または2ターン目で2個ずつ生成
+            const isFirstBatch = this.childrenGenerated === 0;
+            const baseY = this.y + verticalSpacing;
+            
+            for (let i = 0; i < 2; i++) {
+                const offsetIndex = isFirstBatch ? i : i + 2;
+                const xOffset = (offsetIndex - 1.5) * horizontalSpacing;
+                const delay = animationEnabled ? i * 300 + (isFirstBatch ? 0 : 600) : 0;
+                
+                const child = new Square(
+                    this.x + xOffset,
+                    baseY,
+                    childSize,
+                    this.hierarchy + 1,
+                    this.id,
+                    delay
+                );
+                
+                newChildren.push(child);
+                this.children.push(child);
+            }
+            
+            this.childrenGenerated += 2;
+            if (this.childrenGenerated >= 4) {
+                this.isCompleted = true;
+            }
+            
+            return newChildren;
+        }
+    }
+    
+    function animate() {
+        squares.forEach(square => square.update());
+        draw();
+        updateInfo();
+        animationId = requestAnimationFrame(animate);
+    }
+    
+    function init() {
+        squares = [];
+        turn = 1;
+        
+        if (animationId) {
+            cancelAnimationFrame(animationId);
+        }
+        
+        // 最上位の四角（階層1）
+        const rootSquare = new Square(canvas.width / 2, 80, 50, 1);
+        squares.push(rootSquare);
+        
+        animate();
+    }
+    
+    function draw() {
+        // 背景をクリア（グラデーション効果）
+        const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+        gradient.addColorStop(0, 'rgba(15, 15, 35, 0.1)');
+        gradient.addColorStop(1, 'rgba(26, 26, 46, 0.1)');
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        // 接続線を先に描画
+        squares.forEach(square => square.drawConnection());
+        
+        // 四角を描画
+        squares.forEach(square => square.draw());
+    }
+    
+    function nextTurn() {
+        const activeParents = squares.filter(square => square.canGenerateChildren());
+        
+        if (activeParents.length === 0) {
+            console.log('すべての四角が完了しました');
+            return;
+        }
+        
+        const newSquares = [];
+        activeParents.forEach(parent => {
+            const children = parent.generateChildren();
+            newSquares.push(...children);
+        });
+        
+        if (newSquares.length > 0) {
+            squares.push(...newSquares);
+            turn++;
+        }
+    }
+    
+    function reset() {
+        if (autoInterval) {
+            clearInterval(autoInterval);
+            autoInterval = null;
+        }
+        init();
+    }
+    
+    function autoGenerate() {
+        if (autoInterval) {
+            clearInterval(autoInterval);
+            autoInterval = null;
+            return;
+        }
+        
+        autoInterval = setInterval(() => {
+            const activeParents = squares.filter(square => square.canGenerateChildren());
+            if (activeParents.length > 0 && turn < 20) {
+                nextTurn();
+            } else {
+                clearInterval(autoInterval);
+                autoInterval = null;
+            }
+        }, 2000);
+    }
+    
+    function toggleAnimation() {
+        animationEnabled = !animationEnabled;
+        if (!animationEnabled) {
+            // アニメーションを無効にした場合、すべての四角を即座に表示
+            squares.forEach(square => {
+                square.isVisible = true;
+                square.opacity = 1;
+                square.scale = 1;
+            });
+        }
+    }
+    
+    function calculateHierarchyStats() {
+        const hierarchyData = {};
+        const completedData = {};
+        
+        squares.forEach(square => {
+            if (square.isVisible) {
+                if (!hierarchyData[square.hierarchy]) {
+                    hierarchyData[square.hierarchy] = 0;
+                    completedData[square.hierarchy] = 0;
+                }
+                hierarchyData[square.hierarchy]++;
+                if (square.isCompleted) {
+                    completedData[square.hierarchy]++;
+                }
+            }
+        });
+        
+        return { hierarchyData, completedData };
+    }
+    
+    function updateHierarchyStats() {
+        const { hierarchyData, completedData } = calculateHierarchyStats();
+        
+        let html = '<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 10px;">';
+        
+        Object.keys(hierarchyData).sort((a, b) => Number(a) - Number(b)).forEach(hierarchy => {
+            const total = hierarchyData[hierarchy];
+            const completed = completedData[hierarchy] || 0;
+            const colorIndex = (hierarchy - 1) % colors.length;
+            
+            html += `<div style="padding: 8px; background: rgba(255,255,255,0.05); border-radius: 5px;">`;
+            html += `<div style="color: ${colors[colorIndex]}; font-weight: bold;">階層 ${hierarchy}</div>`;
+            html += `<div style="font-size: 12px;">総数: ${total}</div>`;
+            html += `<div style="font-size: 12px;">完了: ${completed}</div>`;
+            html += `</div>`;
+        });
+        
+        html += '</div>';
+        
+        // 数学的パターン
+        html += '<div style="margin-top: 15px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.3); font-size: 12px; color: #ddd;">';
+        html += '<strong>📊 成長パターン:</strong><br>';
+        html += '• 各四角 → 4個の子四角（2ターンで完了）<br>';
+        html += '• 理論的成長: 1 → 5 → 21 → 85 → 341...<br>';
+        html += '• 各階層で4倍に増加する指数関数的成長';
+        html += '</div>';
+        
+        document.getElementById('hierarchyStats').innerHTML = html;
+    }
+    
+    function updateInfo() {
+        document.getElementById('turnCount').textContent = turn;
+        
+        const visibleSquares = squares.filter(square => square.isVisible);
+        document.getElementById('totalSquares').textContent = visibleSquares.length;
+        
+        const activeParents = squares.filter(square => square.canGenerateChildren()).length;
+        document.getElementById('activeParents').textContent = activeParents;
+        
+        const completedSquares = squares.filter(square => square.isCompleted && square.isVisible).length;
+        document.getElementById('completedSquares').textContent = completedSquares;
+        
+        updateHierarchyStats();
+    }
+    
+    // 初期化
+    init();
+</script>
+
+
+</body>
+</html>

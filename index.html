@@ -14,7 +14,6 @@
             color: white;
         }
 
-
     .container {
         text-align: center;
         max-width: 1400px;
@@ -36,6 +35,22 @@
         background: rgba(0,0,0,0.2);
         box-shadow: 0 10px 30px rgba(0,0,0,0.5);
         margin: 20px 0;
+        cursor: pointer;
+        transition: all 0.3s ease;
+        user-select: none;
+        -webkit-user-select: none;
+        -moz-user-select: none;
+    }
+    
+    canvas:hover {
+        box-shadow: 0 15px 40px rgba(0,0,0,0.7);
+        border-color: rgba(78, 205, 196, 0.5);
+    }
+    
+    canvas.touch-feedback {
+        border-color: #4ecdc4;
+        box-shadow: 0 15px 40px rgba(78, 205, 196, 0.3);
+        transform: scale(0.998);
     }
     
     .controls {
@@ -98,6 +113,10 @@
     <div class="controls">
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin-bottom: 20px;">
             <div>
+                <label style="display: block; margin-bottom: 5px;">最大ターン数:</label>
+                <input type="number" id="maxTurns" value="7" min="1" max="15" style="width: 60px; padding: 5px; border-radius: 5px; border: none;">
+            </div>
+            <div>
                 <label style="display: block; margin-bottom: 5px;">1ターンあたり生成数 (X):</label>
                 <input type="number" id="childrenPerTurn" value="2" min="1" max="6" style="width: 60px; padding: 5px; border-radius: 5px; border: none;">
             </div>
@@ -126,7 +145,7 @@
     </div>
     
     <div class="info">
-        <div class="generation">現在のターン: <span id="turnCount">1</span></div>
+        <div class="generation">現在のターン: <span id="turnCount">1</span> / <span id="maxTurnDisplay">7</span></div>
         <div class="stats-grid">
             <div>総四角数: <span id="totalSquares">1</span></div>
             <div>アクティブな親: <span id="activeParents">1</span></div>
@@ -140,12 +159,28 @@
     </div>
     
     <div class="info">
+        <strong>🎮 操作方法:</strong><br>
+        • <strong>PC</strong>：画面クリックで次のターンを実行<br>
+        • <strong>モバイル</strong>：画面を0.15秒以上長押しで実行<br>
+        • <strong>クールダウン</strong>：0.8秒間隔で制限（誤操作防止）<br>
+        • ボタン操作：従来通り使用可能
+    </div>
+    
+    <div class="info">
+        <strong>🎨 配置方式の説明:</strong><br>
+        • <strong>拡散</strong>：水平に均等配置（シンメトリー）<br>
+        • <strong>弧状</strong>：90度の弧に沿って配置（扇形）<br>
+        • <strong>螺旋</strong>：渦巻き状に配置（花のような形）<br>
+        • 衝突回避ONで重なりを自動調整
+    </div>
+    
+    <div class="info">
         <strong>📐 生成ルール:</strong><br>
         1. 各四角は設定されたターン数で完了（1ターン目: X個、2ターン目: X個...）<br>
         2. 新しい四角は親の真下に線で接続されて生成<br>
-        3. すべての新規四角も同じルールに従って子を生成<br>
-        4. 階層が深くなるほど四角は設定比率で小さくなり、色も変化<br>
-        5. 上記のX、Y、サイズ比率、間隔、速度はすべて変更可能
+        3. 衝突回避システムで重なりを防止<br>
+        4. 配置方式：拡散/弧状/螺旋から選択可能<br>
+        5. すべての新規四角も同じルールに従って子を生成
     </div>
 </div>
 
@@ -156,9 +191,12 @@
     // 設定可能な変数
     let CHILDREN_PER_TURN = 2;  // X: 1ターンあたりの生成数
     let TOTAL_TURNS = 2;        // Y: 総ターン数
+    let MAX_TURNS = 7;          // 最大ターン数制限
     let SIZE_RATIO = 0.7;       // 子のサイズ比率
     let VERTICAL_SPACING = 1.8; // 垂直間隔の倍率
     let ANIMATION_SPEED = 300;  // アニメーション間隔(ms)
+    let COLLISION_AVOIDANCE = true; // 衝突回避
+    let ARRANGEMENT_MODE = 'spread'; // 配置方式
     
     let squares = [];
     let turn = 1;
@@ -281,7 +319,6 @@
             const newChildren = [];
             const childSize = Math.max(8, this.size * SIZE_RATIO);
             const verticalSpacing = Math.max(60, this.size * VERTICAL_SPACING);
-            const horizontalSpacing = Math.max(40, childSize * 1.2);
             
             const baseY = this.y + verticalSpacing;
             
@@ -289,16 +326,46 @@
             for (let i = 0; i < CHILDREN_PER_TURN; i++) {
                 const totalChildren = this.childrenGenerated + i;
                 
-                // 水平位置を計算（中央から左右に配置）
-                const totalWidth = (CHILDREN_PER_TURN * TOTAL_TURNS - 1) * horizontalSpacing;
-                const startX = this.x - totalWidth / 2;
-                const xPos = startX + totalChildren * horizontalSpacing;
+                let xPos, yPos;
+                
+                if (ARRANGEMENT_MODE === 'arc') {
+                    // 弧状配置
+                    const totalSpread = Math.PI / 2; // 90度の範囲
+                    const startAngle = -totalSpread / 2;
+                    const angle = startAngle + (totalChildren / Math.max(1, CHILDREN_PER_TURN * TOTAL_TURNS - 1)) * totalSpread;
+                    const distance = verticalSpacing;
+                    
+                    xPos = this.x + Math.sin(angle) * distance;
+                    yPos = this.y + Math.cos(angle) * distance;
+                } else if (ARRANGEMENT_MODE === 'spiral') {
+                    // 螺旋配置
+                    const angle = totalChildren * (Math.PI * 0.8);
+                    const radius = 30 + totalChildren * 15;
+                    
+                    xPos = this.x + Math.cos(angle) * radius;
+                    yPos = this.y + Math.sin(angle) * radius + verticalSpacing * 0.5;
+                } else {
+                    // 拡散配置（デフォルト）
+                    const horizontalSpacing = Math.max(40, childSize * 1.2);
+                    const totalWidth = Math.max(0, (CHILDREN_PER_TURN * TOTAL_TURNS - 1) * horizontalSpacing);
+                    const startX = this.x - totalWidth / 2;
+                    
+                    xPos = startX + totalChildren * horizontalSpacing;
+                    yPos = baseY;
+                }
+                
+                // 衝突回避
+                if (COLLISION_AVOIDANCE) {
+                    const position = this.findSafePosition(xPos, yPos, childSize);
+                    xPos = position.x;
+                    yPos = position.y;
+                }
                 
                 const delay = animationEnabled ? i * ANIMATION_SPEED : 0;
                 
                 const child = new Square(
                     xPos,
-                    baseY,
+                    yPos,
                     childSize,
                     this.hierarchy + 1,
                     this.id,
@@ -315,6 +382,49 @@
             }
             
             return newChildren;
+        }
+        
+        findSafePosition(x, y, size) {
+            const minDistance = size * 1.5; // 最小距離
+            let bestX = x, bestY = y;
+            let attempts = 0;
+            
+            while (attempts < 50) {
+                let collision = false;
+                
+                // 他の四角との衝突をチェック
+                for (let other of squares) {
+                    if (other.id === this.id) continue;
+                    
+                    const distance = Math.sqrt(
+                        Math.pow(bestX - other.x, 2) + 
+                        Math.pow(bestY - other.y, 2)
+                    );
+                    
+                    if (distance < minDistance) {
+                        collision = true;
+                        break;
+                    }
+                }
+                
+                if (!collision) {
+                    break;
+                }
+                
+                // 新しい位置を試す
+                const angle = Math.random() * Math.PI * 2;
+                const offset = 20 + attempts * 5;
+                bestX = x + Math.cos(angle) * offset;
+                bestY = y + Math.sin(angle) * offset;
+                
+                // 画面境界内に制限
+                bestX = Math.max(size/2 + 10, Math.min(canvas.width - size/2 - 10, bestX));
+                bestY = Math.max(size/2 + 10, Math.min(canvas.height - size/2 - 10, bestY));
+                
+                attempts++;
+            }
+            
+            return { x: bestX, y: bestY };
         }
     }
     
@@ -333,8 +443,11 @@
             cancelAnimationFrame(animationId);
         }
         
+        // 最大ターン数に応じて初期サイズを調整
+        const initialSize = Math.max(25, 80 - (MAX_TURNS * 4));
+        
         // 最上位の四角（階層1）
-        const rootSquare = new Square(canvas.width / 2, 80, 50, 1);
+        const rootSquare = new Square(canvas.width / 2, 80, initialSize, 1);
         squares.push(rootSquare);
         
         animate();
@@ -356,6 +469,12 @@
     }
     
     function nextTurn() {
+        // 最大ターン数に達した場合は停止
+        if (turn >= MAX_TURNS) {
+            console.log(`最大ターン数 ${MAX_TURNS} に達しました`);
+            return;
+        }
+        
         const activeParents = squares.filter(square => square.canGenerateChildren());
         
         if (activeParents.length === 0) {
@@ -392,34 +511,42 @@
         
         autoInterval = setInterval(() => {
             const activeParents = squares.filter(square => square.canGenerateChildren());
-            if (activeParents.length > 0 && turn < 20) {
+            if (activeParents.length > 0 && turn < MAX_TURNS) {
                 nextTurn();
             } else {
                 clearInterval(autoInterval);
                 autoInterval = null;
+                console.log(`自動生成完了: ターン${turn}/${MAX_TURNS}`);
             }
         }, 2000);
     }
     
     function applySettings() {
         // 入力値を取得
+        MAX_TURNS = parseInt(document.getElementById('maxTurns').value) || 7;
         CHILDREN_PER_TURN = parseInt(document.getElementById('childrenPerTurn').value) || 2;
         TOTAL_TURNS = parseInt(document.getElementById('totalTurns').value) || 2;
         SIZE_RATIO = parseFloat(document.getElementById('sizeRatio').value) || 0.7;
         VERTICAL_SPACING = parseFloat(document.getElementById('verticalSpacing').value) || 1.8;
         ANIMATION_SPEED = parseInt(document.getElementById('animationSpeed').value) || 300;
+        COLLISION_AVOIDANCE = document.getElementById('collisionAvoidance')?.checked ?? true;
+        ARRANGEMENT_MODE = document.getElementById('arrangementMode')?.value || 'spread';
         
         // 設定を制限内に調整
+        MAX_TURNS = Math.max(1, Math.min(15, MAX_TURNS));
         CHILDREN_PER_TURN = Math.max(1, Math.min(6, CHILDREN_PER_TURN));
         TOTAL_TURNS = Math.max(1, Math.min(8, TOTAL_TURNS));
         SIZE_RATIO = Math.max(0.3, Math.min(1.0, SIZE_RATIO));
         VERTICAL_SPACING = Math.max(1.0, Math.min(3.0, VERTICAL_SPACING));
         ANIMATION_SPEED = Math.max(100, Math.min(1000, ANIMATION_SPEED));
         
+        // 四角のサイズを最大ターン数に応じて調整
+        const initialSize = Math.max(30, 80 - (MAX_TURNS * 5));
+        
         // リセットして新しい設定を適用
         reset();
         
-        console.log(`設定を適用: X=${CHILDREN_PER_TURN}, Y=${TOTAL_TURNS}, サイズ比=${SIZE_RATIO}, 間隔=${VERTICAL_SPACING}, 速度=${ANIMATION_SPEED}ms`);
+        console.log(`設定を適用: 最大ターン=${MAX_TURNS}, X=${CHILDREN_PER_TURN}, Y=${TOTAL_TURNS}, 初期サイズ=${initialSize}`);
     }
     
     function calculateHierarchyStats() {
@@ -464,10 +591,19 @@
         // 数学的パターン
         html += '<div style="margin-top: 15px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.3); font-size: 12px; color: #ddd;">';
         html += '<strong>📊 現在の設定:</strong><br>';
+        html += `• 最大ターン数: ${MAX_TURNS}ターンで自動停止<br>`;
         html += `• 1ターンで${CHILDREN_PER_TURN}個ずつ、${TOTAL_TURNS}ターンで完了<br>`;
         html += `• 各四角 → ${CHILDREN_PER_TURN * TOTAL_TURNS}個の子四角<br>`;
         html += `• サイズ縮小率: ${SIZE_RATIO}, 間隔: ${VERTICAL_SPACING}倍<br>`;
-        html += `• 理論的成長: 指数関数的増加 (${CHILDREN_PER_TURN * TOTAL_TURNS}倍/世代)`;
+        
+        // 理論的な最終四角数を計算
+        const maxChildren = CHILDREN_PER_TURN * TOTAL_TURNS;
+        let theoreticalTotal = 1;
+        for (let t = 1; t < MAX_TURNS; t++) {
+            theoreticalTotal += Math.pow(maxChildren, t);
+        }
+        
+        html += `• 理論的最終四角数: 約${theoreticalTotal.toLocaleString()}個`;
         html += '</div>';
         
         document.getElementById('hierarchyStats').innerHTML = html;
@@ -475,6 +611,7 @@
     
     function updateInfo() {
         document.getElementById('turnCount').textContent = turn;
+        document.getElementById('maxTurnDisplay').textContent = MAX_TURNS;
         
         const visibleSquares = squares.filter(square => square.isVisible);
         document.getElementById('totalSquares').textContent = visibleSquares.length;
@@ -490,16 +627,99 @@
     
     // 初期化（設定値をUIに反映）
     function initializeUI() {
+        document.getElementById('maxTurns').value = MAX_TURNS;
         document.getElementById('childrenPerTurn').value = CHILDREN_PER_TURN;
         document.getElementById('totalTurns').value = TOTAL_TURNS;
         document.getElementById('sizeRatio').value = SIZE_RATIO;
         document.getElementById('verticalSpacing').value = VERTICAL_SPACING;
         document.getElementById('animationSpeed').value = ANIMATION_SPEED;
+        if (document.getElementById('collisionAvoidance')) {
+            document.getElementById('collisionAvoidance').checked = COLLISION_AVOIDANCE;
+        }
+        if (document.getElementById('arrangementMode')) {
+            document.getElementById('arrangementMode').value = ARRANGEMENT_MODE;
+        }
+    }
+    
+    // タッチ/クリックイベントの追加
+    function setupCanvasEvents() {
+        let lastTouchTime = 0;
+        let touchCount = 0;
+        const TOUCH_COOLDOWN = 800; // 800ms のクールダウン
+        const LONG_PRESS_TIME = 150; // 150ms の長押し判定
+        
+        let touchStartTime = 0;
+        let touchTimer = null;
+        
+        const executeNextTurn = () => {
+            const now = Date.now();
+            if (now - lastTouchTime < TOUCH_COOLDOWN) {
+                console.log(`クールダウン中... あと${Math.ceil((TOUCH_COOLDOWN - (now - lastTouchTime)) / 100) / 10}秒`);
+                return;
+            }
+            
+            lastTouchTime = now;
+            touchCount++;
+            nextTurn();
+            
+            // 視覚的フィードバック
+            canvas.classList.add('touch-feedback');
+            setTimeout(() => {
+                canvas.classList.remove('touch-feedback');
+            }, 300);
+            
+            console.log(`ターン実行 #${touchCount} (クールダウン: ${TOUCH_COOLDOWN}ms)`);
+        };
+        
+        const handleTouchStart = (e) => {
+            e.preventDefault();
+            touchStartTime = Date.now();
+            
+            // 長押し判定用のタイマーを設定
+            touchTimer = setTimeout(() => {
+                executeNextTurn();
+            }, LONG_PRESS_TIME);
+        };
+        
+        const handleTouchEnd = (e) => {
+            e.preventDefault();
+            
+            // タイマーをクリア
+            if (touchTimer) {
+                clearTimeout(touchTimer);
+                touchTimer = null;
+            }
+            
+            const touchDuration = Date.now() - touchStartTime;
+            
+            // 短いタップは無視、長押しのみ有効
+            if (touchDuration < LONG_PRESS_TIME) {
+                console.log(`タップが短すぎます (${touchDuration}ms < ${LONG_PRESS_TIME}ms)`);
+                return;
+            }
+        };
+        
+        const handleClick = (e) => {
+            e.preventDefault();
+            executeNextTurn();
+        };
+        
+        // PC用（クリック）
+        canvas.addEventListener('click', handleClick);
+        
+        // モバイル用（長押し）
+        canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
+        canvas.addEventListener('touchend', handleTouchEnd, { passive: false });
+        canvas.addEventListener('touchcancel', handleTouchEnd, { passive: false });
+        
+        // コンテキストメニューを無効化
+        canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     }
     
     // 初期化
     init();
     initializeUI();
+    setupCanvasEvents();
 </script>
 
 
